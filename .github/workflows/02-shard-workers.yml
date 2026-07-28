@@ -200,9 +200,24 @@ jobs:
             --input shard_3_input.npz \
             --output final_output.npz
 
+      - name: Pull run context from orchestrator (fan-in for aggregator)
+        uses: actions/download-artifact@v4
+        with:
+          name: run-context
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
       - name: Hand off final output to aggregator
         uses: actions/upload-artifact@v4
         with:
           name: final-output
           path: final_output.npz
+          retention-days: 1
+
+      - name: Re-upload run context so aggregator can find it in THIS run
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-context
+          path: run_context.json
           retention-days: 1

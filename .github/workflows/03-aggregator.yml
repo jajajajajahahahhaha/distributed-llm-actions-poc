@@ -23,7 +23,7 @@ jobs:
 
       - run: pip install --quiet numpy==2.1.0
 
-      - name: Pull run context from orchestrator run
+      - name: Pull run context (re-uploaded by shard-3)
         uses: actions/download-artifact@v4
         with:
           name: run-context
