@@ -1,0 +1,73 @@
+name: 03 - Aggregator (decode & publish result)
+
+on:
+  workflow_run:
+    workflows: ["02 - Shard workers (pipeline parallel across runners)"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  aggregate:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pip install --quiet numpy==2.1.0
+
+      - name: Pull run context from orchestrator run
+        uses: actions/download-artifact@v4
+        with:
+          name: run-context
+          path: ctx
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+        continue-on-error: true
+
+      - name: Pull final output from shard-workers run
+        uses: actions/download-artifact@v4
+        with:
+          name: final-output
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Resolve prompt (best-effort)
+        id: ctx
+        run: |
+          if [ -f ctx/run_context.json ]; then
+            PROMPT=$(python3 -c "import json;print(json.load(open('ctx/run_context.json'))['prompt'])")
+          else
+            PROMPT="(prompt unavailable)"
+          fi
+          echo "prompt=$PROMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Decode
+        run: |
+          python3 scripts/decode_output.py \
+            --input final_output.npz \
+            --prompt "${{ steps.ctx.outputs.prompt }}" \
+            --summary-out summary.json
+
+      - name: Job summary
+        run: |
+          echo "### Distributed inference result" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json'                          >> "$GITHUB_STEP_SUMMARY"
+          cat summary.json                        >> "$GITHUB_STEP_SUMMARY"
+          echo                                    >> "$GITHUB_STEP_SUMMARY"
+          echo '```'                              >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish result artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: inference-summary
+          path: summary.json
+          retention-days: 7

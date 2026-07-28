@@ -1,0 +1,208 @@
+name: 02 - Shard workers (pipeline parallel across runners)
+
+on:
+  workflow_run:
+    workflows: ["01 - Orchestrator (prepare input & fan-out)"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # -----------------------------------------------------------------
+  # Fan-out: initialize weight shards in parallel (matrix)
+  # Each cell is a different runner. Weights are cached so subsequent
+  # runs skip this step entirely.
+  # -----------------------------------------------------------------
+  init-weights:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    name: Init weights (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache probe
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: weights_${{ matrix.shard }}.npz
+          key: weights-shard-${{ matrix.shard }}-v1-${{ hashFiles('model_config/model.json','scripts/init_weights.py') }}
+
+      - name: Install deps
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: pip install --quiet numpy==2.1.0
+
+      - name: Build weights for this shard
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          python3 scripts/init_weights.py \
+            --shard-id ${{ matrix.shard }} \
+            --out weights_${{ matrix.shard }}.npz
+
+      - name: Upload weights artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: weights-shard-${{ matrix.shard }}
+          path: weights_${{ matrix.shard }}.npz
+          retention-days: 1
+
+  # -----------------------------------------------------------------
+  # Sequential pipeline: shard N depends on shard N-1's activation.
+  # Each shard runs on its OWN runner, so there is no shared network
+  # or shared filesystem. The activation moves runner-to-runner via
+  # artifacts.
+  # -----------------------------------------------------------------
+  shard-0:
+    needs: init-weights
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet numpy==2.1.0
+
+      - name: Download my weights
+        uses: actions/download-artifact@v4
+        with:
+          name: weights-shard-0
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+        continue-on-error: true
+
+      - name: Download my weights (self-run fallback)
+        if: hashFiles('weights_0.npz') == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: weights-shard-0
+          path: .
+
+      - name: Download input tokens from orchestrator
+        uses: actions/download-artifact@v4
+        with:
+          name: shard-0-input
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Run shard 0 forward
+        run: |
+          python3 scripts/shard_forward.py \
+            --shard-id 0 \
+            --weights weights_0.npz \
+            --input shard_0_input.npz \
+            --output shard_0_output.npz
+
+      - name: Hand off activation to shard 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-1-input
+          path: shard_0_output.npz
+          retention-days: 1
+
+  shard-1:
+    needs: shard-0
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet numpy==2.1.0
+
+      - uses: actions/download-artifact@v4
+        with: { name: weights-shard-1, path: . }
+
+      - name: Rename incoming activation for shard-forward contract
+        uses: actions/download-artifact@v4
+        with: { name: shard-1-input, path: . }
+
+      - name: Normalize input filename
+        run: mv shard_0_output.npz shard_1_input.npz
+
+      - name: Run shard 1 forward
+        run: |
+          python3 scripts/shard_forward.py \
+            --shard-id 1 \
+            --weights weights_1.npz \
+            --input shard_1_input.npz \
+            --output shard_1_output.npz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-2-input
+          path: shard_1_output.npz
+          retention-days: 1
+
+  shard-2:
+    needs: shard-1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet numpy==2.1.0
+
+      - uses: actions/download-artifact@v4
+        with: { name: weights-shard-2, path: . }
+
+      - uses: actions/download-artifact@v4
+        with: { name: shard-2-input, path: . }
+
+      - name: Normalize input filename
+        run: mv shard_1_output.npz shard_2_input.npz
+
+      - name: Run shard 2 forward
+        run: |
+          python3 scripts/shard_forward.py \
+            --shard-id 2 \
+            --weights weights_2.npz \
+            --input shard_2_input.npz \
+            --output shard_2_output.npz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-3-input
+          path: shard_2_output.npz
+          retention-days: 1
+
+  shard-3:
+    needs: shard-2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install --quiet numpy==2.1.0
+
+      - uses: actions/download-artifact@v4
+        with: { name: weights-shard-3, path: . }
+
+      - uses: actions/download-artifact@v4
+        with: { name: shard-3-input, path: . }
+
+      - name: Normalize input filename
+        run: mv shard_2_output.npz shard_3_input.npz
+
+      - name: Run shard 3 forward (final)
+        run: |
+          python3 scripts/shard_forward.py \
+            --shard-id 3 \
+            --weights weights_3.npz \
+            --input shard_3_input.npz \
+            --output final_output.npz
+
+      - name: Hand off final output to aggregator
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-output
+          path: final_output.npz
+          retention-days: 1

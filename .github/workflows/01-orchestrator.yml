@@ -1,0 +1,86 @@
+name: 01 - Orchestrator (prepare input & fan-out)
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Prompt to run through the distributed model"
+        required: true
+        default: "hello world"
+  repository_dispatch:
+    types: [run-inference]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  prepare:
+    name: Prepare input & publish run manifest
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.meta.outputs.run_id }}
+      prompt: ${{ steps.meta.outputs.prompt }}
+      num_shards: ${{ steps.meta.outputs.num_shards }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install --quiet numpy==2.1.0
+
+      - name: Resolve prompt (dispatch or manual)
+        id: prompt
+        run: |
+          if [ -n "${{ github.event.inputs.prompt }}" ]; then
+            echo "value=${{ github.event.inputs.prompt }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${{ github.event.client_payload.prompt || 'hello world' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read manifest
+        id: meta
+        run: |
+          NUM=$(python3 -c "import json;print(json.load(open('model_config/model.json'))['sharding']['num_shards'])")
+          RUN_ID="run-${{ github.run_id }}-${{ github.run_attempt }}"
+          echo "run_id=$RUN_ID"      >> "$GITHUB_OUTPUT"
+          echo "prompt=${{ steps.prompt.outputs.value }}" >> "$GITHUB_OUTPUT"
+          echo "num_shards=$NUM"     >> "$GITHUB_OUTPUT"
+          echo "### Run manifest"                     >> "$GITHUB_STEP_SUMMARY"
+          echo "- run_id: \`$RUN_ID\`"                >> "$GITHUB_STEP_SUMMARY"
+          echo "- prompt: \`${{ steps.prompt.outputs.value }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- num_shards: \`$NUM\`"               >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tokenize prompt for shard 0
+        run: |
+          mkdir -p out
+          python3 scripts/prepare_input.py \
+            --prompt "${{ steps.prompt.outputs.value }}" \
+            --out out/shard_0_input.npz
+
+      - name: Write run context
+        run: |
+          cat > out/run_context.json <<EOF
+          {
+            "run_id": "${{ steps.meta.outputs.run_id }}",
+            "prompt": "${{ steps.prompt.outputs.value }}",
+            "num_shards": ${{ steps.meta.outputs.num_shards }}
+          }
+          EOF
+
+      - name: Upload shard-0 input (hand-off #1)
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-0-input
+          path: out/shard_0_input.npz
+          retention-days: 1
+
+      - name: Upload run context (for downstream workflows)
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-context
+          path: out/run_context.json
+          retention-days: 1

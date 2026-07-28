@@ -1,0 +1,23 @@
+{
+  "model_name": "distributed-tiny-llm-poc",
+  "description": "A toy transformer split across GitHub Actions runners to prove the cross-runner chaining pattern. NOT a real LLM — this is a mathematically valid but tiny transformer whose forward pass is deliberately split into stages so we can demonstrate artifact-based hand-off.",
+  "architecture": {
+    "vocab_size": 256,
+    "hidden_size": 128,
+    "num_layers": 8,
+    "num_heads": 4,
+    "max_seq_len": 64,
+    "dtype": "float32"
+  },
+  "sharding": {
+    "strategy": "pipeline_parallel",
+    "num_shards": 4,
+    "layers_per_shard": 2,
+    "note": "Each shard holds 2 transformer layers. Activations pass shard->shard via GitHub Artifacts."
+  },
+  "runtime": {
+    "seed": 42,
+    "activation_artifact_name_pattern": "activation-shard-{shard_id}",
+    "weights_cache_key_pattern": "weights-shard-{shard_id}-v1"
+  }
+}
