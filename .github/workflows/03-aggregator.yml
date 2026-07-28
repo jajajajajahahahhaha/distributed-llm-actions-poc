@@ -59,11 +59,13 @@ jobs:
 
       - name: Job summary
         run: |
-          echo "### Distributed inference result" >> "$GITHUB_STEP_SUMMARY"
-          echo '```json'                          >> "$GITHUB_STEP_SUMMARY"
-          cat summary.json                        >> "$GITHUB_STEP_SUMMARY"
-          echo                                    >> "$GITHUB_STEP_SUMMARY"
-          echo '```'                              >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Distributed inference result";
+            echo '```json';
+            cat summary.json;
+            echo;
+            echo '```';
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish result artifact
         uses: actions/upload-artifact@v4

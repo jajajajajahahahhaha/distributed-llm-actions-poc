@@ -36,9 +36,13 @@ jobs:
         id: prompt
         run: |
           if [ -n "${{ github.event.inputs.prompt }}" ]; then
-            echo "value=${{ github.event.inputs.prompt }}" >> "$GITHUB_OUTPUT"
+            {
+              echo "value=${{ github.event.inputs.prompt }}";
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "value=${{ github.event.client_payload.prompt || 'hello world' }}" >> "$GITHUB_OUTPUT"
+            {
+              echo "value=${{ github.event.client_payload.prompt || 'hello world' }}";
+            } >> "$GITHUB_OUTPUT"
           fi
 
       - name: Read manifest
@@ -46,13 +50,17 @@ jobs:
         run: |
           NUM=$(python3 -c "import json;print(json.load(open('model_config/model.json'))['sharding']['num_shards'])")
           RUN_ID="run-${{ github.run_id }}-${{ github.run_attempt }}"
-          echo "run_id=$RUN_ID"      >> "$GITHUB_OUTPUT"
-          echo "prompt=${{ steps.prompt.outputs.value }}" >> "$GITHUB_OUTPUT"
-          echo "num_shards=$NUM"     >> "$GITHUB_OUTPUT"
-          echo "### Run manifest"                     >> "$GITHUB_STEP_SUMMARY"
-          echo "- run_id: \`$RUN_ID\`"                >> "$GITHUB_STEP_SUMMARY"
-          echo "- prompt: \`${{ steps.prompt.outputs.value }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- num_shards: \`$NUM\`"               >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "run_id=$RUN_ID";
+            echo "prompt=${{ steps.prompt.outputs.value }}";
+            echo "num_shards=$NUM";
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Run manifest";
+            echo "- run_id: \`$RUN_ID\`";
+            echo "- prompt: \`${{ steps.prompt.outputs.value }}\`";
+            echo "- num_shards: \`$NUM\`";
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tokenize prompt for shard 0
         run: |
